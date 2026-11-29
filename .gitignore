@@ -1,0 +1,9 @@
+# macOS
+.DS_Store
+# leftovers from Claude sessions (safe to delete)
+_to_delete/
+# generated: rebuilt by the launcher / tools/build_art_library.py
+art-library.json
+# test output and tooling
+tests/out/
+node_modules/

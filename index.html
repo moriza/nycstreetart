@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lower East Side Wall</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }
+  </script>
+</head>
+<body>
+  <div id="stage">
+    <div id="frame">
+      <canvas id="view" width="426" height="240"></canvas>
+      <div id="hud"></div>
+    </div>
+  </div>
+
+  <div id="toolbar">
+    <button id="texToggle" class="btn" aria-pressed="true" title="Show textures or plain geometry (X)">Textures on</button>
+    <button id="resToggle" class="btn" title="Render resolution (P)">852×480</button>
+    <button id="nightToggle" class="btn" aria-pressed="false" title="Day / night (N)">Night</button>
+    <button id="zoomToggle" class="btn" aria-pressed="false" title="Zoom in on a spot, or double-click the scene (Z)">Zoom</button>
+    <button id="addArt" class="btn primary">Add art</button>
+  </div>
+
+  <aside id="panel" aria-label="Art controls" hidden>
+    <div class="panel-head">
+      <h1>Put your art on the block</h1>
+      <button id="closePanel" class="icon-btn" aria-label="Minimize art panel" title="Minimize">–</button>
+    </div>
+    <p class="hint">Pick a piece, then click the building fronts. Graffiti and posters take on the brick, the soot and the light. Stickers stick to anything facing the street: zoom in for the ice box, mailbox or shop windows.</p>
+
+    <section class="library" aria-label="Art library">
+      <h2>Art library</h2>
+      <div class="lib-filters">
+        <label class="sr" for="libArtist">Artist</label><select id="libArtist"></select>
+        <label class="sr" for="libKind">Type</label><select id="libKind"></select>
+      </div>
+      <div id="libGrid" class="lib-grid"></div>
+    </section>
+
+    <div class="upload">
+      <label class="btn">Upload your own<input id="artFile" type="file" accept="image/*" hidden></label>
+      <label class="field inline">as
+        <select id="artStyle"></select>
+      </label>
+    </div>
+
+    <section id="selBox" hidden>
+      <h2 id="selTitle">Artwork</h2>
+      <p id="selArtist" class="credit"></p>
+      <label class="field">Size <span id="artSizeVal"></span>
+        <input id="artSize" type="range" min="0.3" max="14" step="0.1">
+      </label>
+      <label class="field">Opacity
+        <input id="artOpacity" type="range" min="0.2" max="1" step="0.01">
+      </label>
+      <button id="artDelete" class="btn danger">Remove</button>
+    </section>
+
+    <p class="meta"><span id="artCount">0</span> on the wall · <button id="artClear" class="link">clear all</button></p>
+    <details>
+      <summary>Keys</summary>
+      <ul class="keys">
+        <li>Scroll, swipe or drag the street to walk the block · <kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd>, <kbd>Shift</kbd> faster</li>
+        <li><kbd>N</kbd> day / night · <kbd>Z</kbd> or double-click to zoom in, scroll to go closer, <kbd>Esc</kbd> to zoom out</li>
+        <li><kbd>R</kbd> back to start</li>
+        <li>Drag art to move · <kbd>Option</kbd>+scroll or <kbd>[</kbd> <kbd>]</kbd> to resize · <kbd>Del</kbd> remove</li>
+        <li><kbd>V</kbd> camera: spec 0.9 m ↔ reference match</li>
+        <li><kbd>P</kbd> resolution · <kbd>X</kbd> textures on/off · <kbd>J</kbd> vertex jitter · <kbd>G</kbd> dither</li>
+        <li><kbd>T</kbd> texture atlas · <kbd>C</kbd> crop rectangles · <kbd>H</kbd> hide panel</li>
+      </ul>
+    </details>
+  </aside>
+
+  <div id="status" role="status"></div>
+  <div id="debug" hidden></div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
