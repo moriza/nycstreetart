@@ -165,3 +165,54 @@ body.clean #panel, body.clean #hud, body.clean #toolbar { display: none; }
 .credit:empty { display: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 720px) { #panel { width: auto; } .lib-grid { max-height: 150px; } }
+
+/* ---- phones, tablets and tall windows ---- */
+html, body { overscroll-behavior: none; }
+.touch-help { display: none; margin: 0 0 10px; color: var(--panel-muted); }
+body.touch .touch-help { display: block; }
+body.touch #panel details, body.touch .hint { display: none; }
+body.touch .btn, body.touch .icon-btn { min-height: 44px; }
+body.touch .icon-btn { width: 44px; }
+body.touch select { font-size: 16px; min-height: 40px; } /* 16px stops iOS zooming the page on focus */
+body.touch .lib-grid { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
+body.touch #view { cursor: default; }
+#toolbar { top: calc(14px + env(safe-area-inset-top, 0px)); right: calc(14px + env(safe-area-inset-right, 0px)); }
+
+@media (max-width: 720px), (max-aspect-ratio: 7/5) {
+  /* the art panel becomes a bottom sheet */
+  #panel {
+    top: auto; left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px));
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    width: auto; max-width: 560px; margin: 0 auto;
+    max-height: 52vh; max-height: 52dvh;
+    border-radius: 12px; padding: 10px 14px 12px;
+    transition: transform .25s ease;
+  }
+  #panel .hint { display: none; }
+  /* while placing a piece, slide the sheet down to a strip so the street is free to tap */
+  #panel.peek { transform: translateY(calc(100% - 52px)); overflow: hidden; }
+  .lib-grid { max-height: 170px; }
+  #hud { display: none; }
+}
+@media (max-width: 600px) {
+  #toolbar { left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); top: calc(8px + env(safe-area-inset-top, 0px)); gap: 6px; flex-wrap: nowrap; justify-content: flex-end; }
+  #toolbar #texToggle, #toolbar #resToggle { display: none; } /* build-time tools; still on the X and P keys */
+  #toolbar .btn { padding: 8px 12px; }
+  #toolbar .btn.primary { padding: 8px 14px; }
+  #status { top: calc(62px + env(safe-area-inset-top, 0px)); }
+}
+@media (prefers-reduced-motion: reduce) { #panel { transition: none; } }
+
+/* touch devices: hide the build-time tools (Textures, resolution); keys X and P still work with a keyboard */
+body.touch #toolbar #texToggle, body.touch #toolbar #resToggle { display: none; }
+/* phones on their side: a slim side panel on the right instead of a tall sheet */
+@media (max-height: 500px) and (min-aspect-ratio: 7/5) {
+  #panel {
+    top: calc(56px + env(safe-area-inset-top, 0px)); bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px)); left: auto;
+    width: min(300px, 42vw); max-height: none; padding: 8px 12px;
+  }
+  #panel .touch-help, #hud { display: none; }
+  #toolbar { top: calc(8px + env(safe-area-inset-top, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); }
+  .lib-grid { max-height: none; }
+}

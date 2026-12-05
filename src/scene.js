@@ -72,6 +72,11 @@ export function buildBlock(textureSet, block) {
   const group = new THREE.Group();
   group.name = 'block';
   const batch = new Batcher();
+  // Round surfaces that stickers wrap around (poles, cans, hydrant, trunks, drainpipes).
+  // Each is a low-poly prism: y0..y1 in world metres, radius r0 at the bottom and r1 at the top,
+  // `segs` flat sides with a corner at angle 0 (the angle is measured from +z toward +x, as in CylinderGeometry).
+  const curved = [];
+  const cyl = (cx, cz, y0, height, r0, r1, segs, name) => curved.push({ cx, cz, y0, y1: y0 + height, r0, r1, segs, name });
 
   // ---- materials (shared, few) ----
   const tileMat = {};
@@ -218,7 +223,7 @@ export function buildBlock(textureSet, block) {
     const corniceCol = colorMat('#4d3f35');
     box(P, { w: w + 0.02, h: 0.7, d: 0.55, x: w / 2, y: topY + 0.45, z: 0.27, mat: corniceCol });
     for (let bx = 0.4; bx < w - 0.2; bx += 1.2) box(P, { w: 0.18, h: 0.45, d: 0.4, x: bx, y: topY - 0.05, z: 0.2, mat: corniceCol });
-    if (mod.pipeAtEnd) geo(P, new THREE.CylinderGeometry(0.05, 0.05, wallTop, 6), colorMat('#3a3633'), T(w - 0.1, wallTop / 2, 0.1));
+    if (mod.pipeAtEnd) { geo(P, new THREE.CylinderGeometry(0.05, 0.05, wallTop, 6), colorMat('#3a3633'), T(w - 0.1, wallTop / 2, 0.1)); cyl(x0 + w - 0.1, (mod.z || 0) + 0.1, 0, wallTop, 0.05, 0.05, 6, 'drainpipe'); }
 
     // the wall itself — shape with holes, uv = meters (wall shader tiles brick/stone from it)
     const shape = new THREE.Shape();
@@ -570,6 +575,7 @@ export function buildBlock(textureSet, block) {
   const bark = colorMat('#3b3029');
   function tree(x, z, s = 1) {
     geo(M4(), new THREE.CylinderGeometry(0.1 * s, 0.16 * s, 5.2 * s, 5), bark, T(x, S.sidewalkTop + 2.6 * s, z));
+    cyl(x, z, S.sidewalkTop, 5.2 * s, 0.16 * s, 0.1 * s, 5, 'tree');
     // a few limbs, then many small leaf clumps so the canopy reads as foliage, not a gem
     for (const [ax, az, ay] of [[0.9, 0.2, 4.2], [-0.8, -0.3, 4.6], [0.2, 0.9, 5.0]]) {
       const a = V(x, ay * s, z), b = V(x + ax * 1.6 * s, (ay + 1.4) * s, z + az * 1.6 * s);
@@ -601,6 +607,7 @@ export function buildBlock(textureSet, block) {
       const part = (g, y0, h, m) => { uvRect(g, r, y0 / total, (y0 + h) / total); geo(M4(), g, mat, mul(T(p.x, top, p.z), m)); };
       part(new THREE.CylinderGeometry(0.17, 0.19, 0.08, 8), 0, 0.08, T(0, 0.04, 0));
       part(new THREE.CylinderGeometry(0.125, 0.135, 0.5, 8), 0.08, 0.5, T(0, 0.33, 0));
+      cyl(p.x, p.z, top + 0.08, 0.5, 0.135, 0.125, 8, 'hydrant');
       part(new THREE.CylinderGeometry(0.155, 0.155, 0.06, 8), 0.58, 0.06, T(0, 0.61, 0));
       part(new THREE.CylinderGeometry(0.05, 0.135, 0.15, 8), 0.64, 0.15, T(0, 0.715, 0));
       part(new THREE.CylinderGeometry(0.03, 0.03, 0.07, 5), 0.79, 0.06, T(0, 0.82, 0));
@@ -623,6 +630,7 @@ export function buildBlock(textureSet, block) {
       const poleCol = colorMat(p.dir < 0 ? '#26221f' : '#c9c3b7');
       geo(M4(), new THREE.CylinderGeometry(0.055, 0.06, 4.2, 7), poleCol, T(p.x, top + 2.1, p.z));
       geo(M4(), new THREE.CylinderGeometry(0.11, 0.15, 0.55, 7), poleCol, T(p.x, top + 0.27, p.z));
+      cyl(p.x, p.z, top, 4.2, 0.06, 0.055, 7, 'sign pole'); cyl(p.x, p.z, top, 0.55, 0.15, 0.11, 7, 'sign pole base');
       geo(M4(), new THREE.CylinderGeometry(0.07, 0.07, 0.1, 7), poleCol, T(p.x, top + 4.25, p.z));
       box(M4(), { w: 0.9, h: 0.32, d: 0.025, x: p.x + p.dir * 0.05, y: p.signY, z: p.z + 0.08, mat: colorMat('#e9e4d8'), faces: { pz: { mat, rect: r }, nz: { mat, rect: { ...r, u0: r.u1, u1: r.u0 } } } });
     }
@@ -710,6 +718,7 @@ export function buildBlock(textureSet, block) {
     const H = 7.6;
     geo(M4(), new THREE.CylinderGeometry(0.08, 0.13, H, 7), lampGrey, T(x, S.sidewalkTop + H / 2, z), NOCAST);
     geo(M4(), new THREE.CylinderGeometry(0.17, 0.2, 0.7, 7), lampGrey, T(x, S.sidewalkTop + 0.35, z), NOCAST);
+    cyl(x, z, S.sidewalkTop, H, 0.13, 0.08, 7, 'lamp post'); cyl(x, z, S.sidewalkTop, 0.7, 0.2, 0.17, 7, 'lamp post base');
     const armL = 1.7;
     geo(M4(), new THREE.BoxGeometry(0.07, 0.07, armL), lampGrey, mul(T(x, S.sidewalkTop + H + 0.12, z + dirZ * armL / 2), RX(-dirZ * 0.12)), NOCAST);
     const hz = z + dirZ * (armL + 0.25), hy = S.sidewalkTop + H + 0.28;
@@ -742,6 +751,7 @@ export function buildBlock(textureSet, block) {
   function litterBasket(x, z) {
     const top = S.sidewalkTop, h = 0.82, rt = 0.3, rb = 0.25;
     const g = new THREE.CylinderGeometry(rt, rb, h, 12, 1, true);
+    cyl(x, z, top + 0.03, h, rb, rt, 12, 'litter basket');
     uvScale(g, 5, 2.4);
     geo(M4(), g, meshMat, T(x, top + h / 2 + 0.03, z), { cast: false, receive: true });
     geo(M4(), new THREE.TorusGeometry(rt, 0.022, 4, 12), basketRim, mul(T(x, top + h + 0.03, z), RX(Math.PI / 2)));
@@ -783,7 +793,7 @@ export function buildBlock(textureSet, block) {
   // dolly stops: the corner building and a slice of the cross street stay in frame, matching Mo's framing
   const minX = Lx + 3.15, maxX = Rx - 2.3;
   const topY = S.groundFloorTop + (Math.max(...block.MODULES.map((m) => m.floors)) - 1) * S.floorHeight + 0.75;
-  return { group, drawCalls, facade: { x0: Lx, x1: Rx, height: topY }, glow: { shop: glowShop, parlor: glowHi, upper: glowLo }, lights, bounds: { minX, maxX, startX: block.START_X ?? 9.5 } };
+  return { group, drawCalls, curved, facade: { x0: Lx, x1: Rx, height: topY }, glow: { shop: glowShop, parlor: glowHi, upper: glowLo }, lights, bounds: { minX, maxX, startX: block.START_X ?? 9.5 } };
 }
 
 function mulberry32(a) {

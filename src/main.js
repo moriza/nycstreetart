@@ -31,6 +31,12 @@ export const RENDER = {
 };
 
 const block = { ...BLOCK1 };
+
+// Touch devices and tall windows (phones, tablets in portrait, narrow browser windows) render to
+// the window's own shape so the street fills the screen; wide desktop windows keep a 16:9 letterbox.
+const TOUCH = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) || 'ontouchstart' in globalThis;
+const fillMode = () => TOUCH || window.innerWidth / window.innerHeight < 1.4;
+const TAP = TOUCH ? 'Tap' : 'Click';
 const $ = (id) => document.getElementById(id);
 const statusEl = $('status');
 const setStatus = (t) => { if (statusEl) statusEl.textContent = t; };
@@ -43,6 +49,7 @@ async function start() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.BasicShadowMap; // hard-edged, low-res — no PCF softening
 
+  if (TOUCH) RENDER.resIndex = RENDER.resolutions.findIndex((r) => r.h === 360); // lighter default on phones and tablets
   let res = RENDER.resolutions[RENDER.resIndex];
   renderer.setSize(res.w, res.h, false);
   const rt = new THREE.WebGLRenderTarget(res.w, res.h, {
@@ -98,7 +105,13 @@ async function start() {
 
   // ---- PS1 uniforms that depend on resolution ----
   function applyResolution() {
-    res = RENDER.resolutions[RENDER.resIndex];
+    const base = RENDER.resolutions[RENDER.resIndex];
+    if (fillMode()) {
+      // same height in pixels, width follows the window's shape
+      const aspect = Math.min(2.4, Math.max(0.4, window.innerWidth / window.innerHeight));
+      const w = Math.round(base.h * aspect / 2) * 2;
+      res = { w, h: base.h, label: `${w}×${base.h}` };
+    } else res = base;
     renderer.setSize(res.w, res.h, false);
     rt.setSize(res.w, res.h);
     camera.aspect = res.w / res.h;
@@ -107,20 +120,40 @@ async function start() {
     const gw = Math.min(res.w, RENDER.jitterGrid.w), gh = Math.min(res.h, RENDER.jitterGrid.h);
     PS1.uniforms.uSnapRes.value.set(gw / 2 / PS1.settings.jitter, gh / 2 / PS1.settings.jitter);
     layout();
+    fitScrollStops();
     hud();
     const rb = document.getElementById('resToggle'); if (rb) rb.textContent = res.label.replace(' (pure PS1)', '');
+  }
+
+  // The scroll stops were set for a 16:9 view. Keep the same left and right edges of the picture on any
+  // screen shape: a narrow phone view gets stops further out, a very wide one gets them further in.
+  const vHalf0 = () => Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const stopEdges = { left: built.bounds.minX - camera.base.z * vHalf0() * 16 / 9, right: built.bounds.maxX + camera.base.z * vHalf0() * 16 / 9 };
+  function fitScrollStops() {
+    if (typeof controls === 'undefined' || (typeof zoom !== 'undefined' && zoom.saved)) return; // not while zoomed in
+    const half = camera.base.z * vHalf0() * camera.aspect;
+    let lo = stopEdges.left + half, hi = stopEdges.right - half;
+    if (lo > hi) lo = hi = (lo + hi) / 2;
+    controls.minX = lo; controls.maxX = hi;
+    controls.panBy(0);
   }
 
   // ---- letterboxed, nearest-neighbour scaling to the window ----
   const frame = $('frame');
   function layout() {
     const W = window.innerWidth, H = window.innerHeight;
-    const s = Math.min(W / res.w, H / res.h);
-    canvas.style.width = Math.floor(res.w * s) + 'px';
-    canvas.style.height = Math.floor(res.h * s) + 'px';
+    if (fillMode()) { canvas.style.width = W + 'px'; canvas.style.height = H + 'px'; }
+    else {
+      const s = Math.min(W / res.w, H / res.h);
+      canvas.style.width = Math.floor(res.w * s) + 'px';
+      canvas.style.height = Math.floor(res.h * s) + 'px';
+    }
     frame.style.width = canvas.style.width; frame.style.height = canvas.style.height;
   }
-  window.addEventListener('resize', layout);
+  // phones rotate and browser windows resize: re-fit the render size, not just the CSS scale
+  let resizeT = 0;
+  window.addEventListener('resize', () => { layout(); clearTimeout(resizeT); resizeT = setTimeout(applyResolution, 120); });
+  document.body.classList.toggle('touch', TOUCH);
 
   // ---- art interaction ----
   // Big pieces (graffiti, wheatpaste) go on the façade layer: position comes from where the
@@ -141,12 +174,25 @@ async function start() {
     if (!raycaster.ray.intersectPlane(facadePlane, tmpV)) return null;
     return art.inBounds(tmpV.x, tmpV.y) ? { x: tmpV.x, y: tmpV.y, z: 0 } : null;
   }
-  /** first street-facing surface under the pointer, for stickers and zoom targets */
+  /** Is this point on one of the scene's round surfaces (pole, can, hydrant, trunk)? Returns the wrap or null. */
+  function roundSurfaceAt(pt) {
+    let best = null, bestErr = Infinity;
+    for (const c of built.curved) {
+      if (pt.y < c.y0 - 0.01 || pt.y > c.y1 + 0.01) continue;
+      const r = c.r0 + (c.r1 - c.r0) * Math.min(1, Math.max(0, (pt.y - c.y0) / (c.y1 - c.y0)));
+      const err = Math.abs(Math.hypot(pt.x - c.cx, pt.z - c.cz) - r * 0.95); // between the faces (0.9r) and the corners (r)
+      if (err < Math.max(0.025, r * 0.2) && err < bestErr) { best = c; bestErr = err; }
+    }
+    return best ? { cx: best.cx, cz: best.cz, y0: best.y0, y1: best.y1, r0: best.r0, r1: best.r1, segs: best.segs, theta: Math.atan2(pt.x - best.cx, pt.z - best.cz) } : null;
+  }
+  /** first surface under the pointer that a sticker can go on, for stickers and zoom targets */
   function surfaceHit(ev, { facingOnly = true } = {}) {
     rayFrom(ev);
     const hits = raycaster.intersectObjects(built.group.children, false);
     for (const h of hits) {
       if (!h.face) continue;
+      const wrap = roundSurfaceAt(h.point);
+      if (wrap) return { x: h.point.x, y: h.point.y, z: h.point.z, wrap }; // round: any side the camera can see
       tmpN.copy(h.face.normal).transformDirection(h.object.matrixWorld);
       if (facingOnly && tmpN.z < 0.7) return null; // first thing hit faces sideways or up: no sticker here
       return { x: h.point.x, y: h.point.y, z: h.point.z };
@@ -154,6 +200,20 @@ async function start() {
     return null;
   }
   const hitFor = (p, ev) => (isSticker(p) ? surfaceHit(ev) : facadeHit(ev));
+  /** topmost placed piece under the pointer; stickers are tested at their own depth (they sit on props) */
+  const pickPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+  function pickAt(ev) {
+    rayFrom(ev);
+    for (let i = art.pieces.length - 1; i >= 0; i--) {
+      const p = art.pieces[i];
+      if (p === art.pending || !isFinite(p.x)) continue;
+      pickPlane.constant = -(isSticker(p) ? p.z : 0);
+      if (!raycaster.ray.intersectPlane(pickPlane, tmpV)) continue;
+      const r = art.rect(p), pad = isSticker(p) ? 0.03 : 0; // a little slack for small stickers under a finger
+      if (tmpV.x >= r.x0 - pad && tmpV.x <= r.x1 + pad && tmpV.y >= r.y0 - pad && tmpV.y <= r.y1 + pad) return { p, x: tmpV.x, y: tmpV.y };
+    }
+    return null;
+  }
   // raycasting the whole block costs a few ms; do it at most once per frame while moving
   let moveQueued = null;
 
@@ -196,9 +256,10 @@ async function start() {
     if (zoom.want === 1) return zoomOut();
     zoom.picking = !zoom.picking;
     canvas.classList.toggle('zoom-pick', zoom.picking);
-    setStatus(zoom.picking ? 'Click the spot to zoom in on (the ice box, the mailbox, a shop window…). Esc cancels.' : '');
+    setStatus(zoom.picking ? `${TAP} the spot to zoom in on (the ice box, the mailbox, a shop window…).` + (TOUCH ? '' : ' Esc cancels.') : '');
   });
-  canvas.addEventListener('dblclick', (ev) => { if (zoom.want === 1) return; const h = surfaceHit(ev, { facingOnly: false }); if (h) zoomTo(h); });
+  // mouse double-click zooms; phones also fire dblclick after a double-tap, which the touch code already handled
+  canvas.addEventListener('dblclick', (ev) => { if (zoom.want === 1 || performance.now() - lastTouchAt < 1000) return; const h = surfaceHit(ev, { facingOnly: false }); if (h) zoomTo(h); });
   function updateZoom(dt) {
     if (zoom.t === zoom.want) return;
     zoom.t = zoom.want > zoom.t ? Math.min(1, zoom.t + dt / 0.7) : Math.max(0, zoom.t - dt / 0.7);
@@ -206,29 +267,66 @@ async function start() {
     const progress = zoom.want === 1 ? k : 1 - k; // 0 → 1 over the move, either direction
     camera.position.x = THREE.MathUtils.lerp(zoom.panX0, zoom.panX1, progress); // slide so the target ends up centred
     camera.setZoom(zoom.t, zoom.target, zoom.dist);
-    if (zoom.t === 0 && zoom.saved) { controls.minX = zoom.saved.minX; controls.maxX = zoom.saved.maxX; controls.panBy(0); zoom.saved = null; }
+    if (zoom.t === 0 && zoom.saved) { zoom.saved = null; fitScrollStops(); } // stops re-fit, in case the screen turned while zoomed
   }
   const isZoomed = () => zoom.want === 1;
 
+  // ---- touch gestures ----
+  // two fingers: pinch on a selected piece resizes it; anywhere else it zooms (in toward the
+  // midpoint, then closer/further; pinching back out of the closest view returns to the street)
+  const touches = new Map();
+  let pinch = null, lastTap = null, tapStart = null, lastTouchAt = -1e9;
+  const tdist = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const tmid = () => { const [a, b] = [...touches.values()]; return { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 }; };
+  function startPinch() {
+    const onArt = drag && !drag.pan ? drag.p : null;
+    pinch = { d0: tdist(), mode: onArt ? 'resize' : 'zoom', p: onArt, w0: onArt ? onArt.w : 0, dist0: zoom.dist };
+    drag = null; tapStart = null;
+  }
+  function movePinch() {
+    const k = tdist() / Math.max(1, pinch.d0);
+    if (pinch.mode === 'resize') { art.update(pinch.p, (q) => { q.w = pinch.w0 * k; }); syncPanel(); return; }
+    if (!isZoomed()) {
+      if (k > 1.25) { const h = surfaceHit(tmid(), { facingOnly: false }); if (h) { zoomTo(h); pinch.d0 = tdist(); pinch.dist0 = zoom.dist; } }
+      return;
+    }
+    if (zoom.t < 1) return;
+    zoom.dist = Math.min(9, Math.max(0.8, pinch.dist0 / k));
+    camera.setZoom(1, zoom.target, zoom.dist);
+    if (k < 0.6 && zoom.dist >= 8.9) { zoomOut(); pinch.mode = 'done'; }
+  }
+
   let drag = null;
   canvas.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType === 'touch') {
+      lastTouchAt = performance.now();
+      if (ev.isPrimary) { touches.clear(); pinch = null; } // first finger of a new gesture: forget any finger whose lift we missed
+      touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      canvas.setPointerCapture(ev.pointerId);
+      if (touches.size >= 2) { if (!pinch) startPinch(); return; }
+      tapStart = { x: ev.clientX, y: ev.clientY, t: ev.timeStamp }; // event time, not handling time: a busy frame mustn't turn a tap into a hold
+    }
     if (zoom.picking) { const h = surfaceHit(ev, { facingOnly: false }); if (h) zoomTo(h); return; }
     if (art.pending) {
       const h = hitFor(art.pending, ev);
-      if (!h) { setStatus(isSticker(art.pending) ? 'Stickers need a surface that faces the street. Try a wall, a shop window or the ice box.' : 'Click on the building fronts to place it.'); return; }
-      art.update(art.pending, (p) => { p.x = h.x; p.y = h.y; p.z = h.z; });
+      if (!h) { setStatus(isSticker(art.pending) ? 'Stickers need a surface that faces the street. Try a wall, a shop window or the ice box.' : `${TAP} on the building fronts to place it.`); return; }
+      art.update(art.pending, (p) => { p.x = h.x; p.y = h.y; p.z = h.z; p.wrap = (isSticker(p) && h.wrap) || null; });
       art.selected = art.pending; art.pending = null;
       art.save(); art.emit(); return;
     }
-    const fh = facadeHit(ev) || (() => { rayFrom(ev); return raycaster.ray.intersectPlane(facadePlane, tmpV) ? { x: tmpV.x, y: tmpV.y } : null; })();
-    const p = fh && art.pick(fh.x, fh.y);
+    const hit = pickAt(ev), p = hit && hit.p;
     art.selected = p || null;
-    if (p) { drag = { p, dx: p.x - fh.x, dy: p.y - fh.y }; openPanel(); }
+    if (p) { drag = { p, dx: p.x - hit.x, dy: p.y - hit.y }; openPanel({ peek: true }); }
     else drag = { pan: true, lastX: ev.clientX, lastY: ev.clientY, moved: 0 }; // grab the street and slide it
     canvas.setPointerCapture(ev.pointerId);
     art.emit();
   });
   canvas.addEventListener('pointermove', (ev) => {
+    if (ev.pointerType === 'touch' && touches.has(ev.pointerId)) {
+      touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (pinch) { if (touches.size >= 2 && pinch.mode !== 'done') movePinch(); return; }
+      if (tapStart && Math.hypot(ev.clientX - tapStart.x, ev.clientY - tapStart.y) > 12) tapStart = null;
+    }
     if (drag && drag.pan) {
       // metres per CSS pixel at the surface in view, so the street tracks the pointer
       const mPerPx = (camera.facadeHalfWidth * 2) / canvas.getBoundingClientRect().width;
@@ -248,7 +346,7 @@ async function start() {
     if (art.pending) {
       const h = hitFor(art.pending, ev);
       canvas.style.cursor = h ? 'copy' : 'not-allowed';
-      art.update(art.pending, (p) => { p.x = h ? h.x : NaN; p.y = h ? h.y : NaN; if (h) p.z = h.z; });
+      art.update(art.pending, (p) => { p.x = h ? h.x : NaN; p.y = h ? h.y : NaN; if (h) { p.z = h.z; p.wrap = (isSticker(p) && h.wrap) || null; } });
       return;
     }
     if (drag && !drag.pan) {
@@ -256,17 +354,35 @@ async function start() {
       const p = drag.p;
       if (isSticker(p)) {
         const h = surfaceHit(ev);
-        if (h) art.update(p, (q) => { q.x = h.x + drag.dx; q.y = h.y + drag.dy; q.z = h.z; });
+        // on a round surface the sticker follows the finger directly; on a flat one it keeps the grab offset
+        if (h) art.update(p, (q) => { q.wrap = h.wrap || null; q.x = h.x + (h.wrap ? 0 : drag.dx); q.y = h.y + (h.wrap ? 0 : drag.dy); q.z = h.z; });
       } else {
         const h = facadeHit(ev);
         if (h) art.update(p, (q) => { q.x = h.x + drag.dx; q.y = Math.max(q.w * q.aspect / 2 - 0.3, h.y + drag.dy); });
       }
       return;
     }
-    const fh = facadeHit(ev);
-    canvas.style.cursor = fh && art.pick(fh.x, fh.y) ? 'move' : 'grab';
+    canvas.style.cursor = pickAt(ev) ? 'move' : 'grab';
   }
-  const endDrag = () => { if (drag) { const wasArt = !drag.pan; drag = null; if (wasArt) { art.save(); art.emit(); } } };
+  const endDrag = (ev) => {
+    if (ev && ev.pointerType === 'touch') {
+      touches.delete(ev.pointerId);
+      if (pinch) {
+        if (touches.size === 0) { if (pinch.mode === 'resize') art.save(); pinch = null; }
+        drag = null; return;
+      }
+      // double-tap: zoom in on that spot, or back out to the street when already zoomed
+      if (ev.type === 'pointerup' && tapStart && ev.timeStamp - tapStart.t < 400) {
+        const now = ev.timeStamp;
+        if (lastTap && now - lastTap.t < 450 && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) < 40 && !art.pending) {
+          lastTap = null;
+          if (isZoomed()) zoomOut(); else { const h = surfaceHit(ev, { facingOnly: false }); if (h) zoomTo(h); }
+        } else lastTap = { x: ev.clientX, y: ev.clientY, t: now };
+      }
+      tapStart = null;
+    }
+    if (drag) { const wasArt = !drag.pan; drag = null; if (wasArt) { art.save(); art.emit(); } }
+  };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
   // wheel / trackpad: walks the block; zoomed in, it moves closer or further; Alt/Option + wheel resizes art
@@ -280,7 +396,8 @@ async function start() {
       return;
     }
     const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 400 : 1; // lines / pages → px
-    if (isZoomed() && zoom.t === 1 && Math.abs(ev.deltaY) >= Math.abs(ev.deltaX)) {
+    if (ev.ctrlKey && !isZoomed() && ev.deltaY < -2) { const h = surfaceHit(ev, { facingOnly: false }); if (h) zoomTo(h); return; } // trackpad pinch
+    if (isZoomed() && zoom.t === 1 && (ev.ctrlKey || Math.abs(ev.deltaY) >= Math.abs(ev.deltaX))) {
       zoom.dist = Math.min(9, Math.max(0.8, zoom.dist * Math.exp(ev.deltaY * unit * 0.0015)));
       camera.setZoom(1, zoom.target, zoom.dist);
       return;
@@ -299,7 +416,7 @@ async function start() {
     const style = $('artStyle').value;
     const p = await art.addFromSource(await fileToDataURL(f), { title: f.name, style, w: style === 'sticker' ? KINDS.sticker.width : 3.2 });
     const h = hitFor(p, ev);
-    if (h) { art.update(p, (q) => { q.x = h.x; q.y = h.y; q.z = h.z; }); art.selected = p; art.save(); }
+    if (h) { art.update(p, (q) => { q.x = h.x; q.y = h.y; q.z = h.z; q.wrap = (isSticker(q) && h.wrap) || null; }); art.selected = p; art.save(); }
     else art.pending = p;
     art.emit();
   });
@@ -357,7 +474,14 @@ async function start() {
 
   // ---- toolbar: Add art opens the panel; panel minimizes back to the button ----
   const panel = $('panel');
-  function openPanel() { panel.hidden = false; $('addArt').hidden = true; }
+  const narrow = () => window.matchMedia('(max-width: 720px), (max-aspect-ratio: 7/5)').matches;
+  // on phones the sheet can sit as a slim strip ("peek") so the street stays free to touch; tap the strip to open it
+  function openPanel(opts = {}) {
+    panel.hidden = false; $('addArt').hidden = true;
+    panel.classList.toggle('peek', !!opts.peek && narrow());
+    if (panel.classList.contains('peek')) panel.scrollTop = 0; // the strip always shows the title row
+  }
+  panel.addEventListener('click', (ev) => { if (panel.classList.contains('peek') && !ev.target.closest('#closePanel')) { panel.classList.remove('peek'); ev.preventDefault(); } }, true);
   function closePanel() { panel.hidden = true; $('addArt').hidden = false; if (art.pending) art.remove(art.pending); }
   $('addArt').addEventListener('click', openPanel);
   $('closePanel').addEventListener('click', closePanel);
@@ -365,8 +489,9 @@ async function start() {
     if (art.pending && art.pending !== p) art.remove(art.pending);
     art.pending = p; art.selected = null; art.emit();
     setStatus(isSticker(p)
-      ? (isZoomed() ? 'Click any surface facing the street to stick it there.' : 'Click a surface to stick it. Tip: Zoom in first to put stickers on the ice box, mailbox or shop windows.')
-      : 'Click a building front to place it. Option+scroll resizes.');
+      ? (isZoomed() ? `${TAP} any surface facing the street to stick it there.` : `${TAP} a surface to stick it. Tip: zoom in first to put stickers on the ice box, mailbox or shop windows.`)
+      : `${TAP} a building front to place it.` + (TOUCH ? ' Pinch it afterwards to resize.' : ' Option+scroll resizes.'));
+    if (narrow()) { panel.classList.add('peek'); panel.scrollTop = 0; } // get the sheet out of the way while placing
   }
   $('artSize').addEventListener('input', (ev) => { const p = art.selected; if (p) art.update(p, (q) => { q.w = parseFloat(ev.target.value); }); syncSizeLabel(); });
   $('artSize').addEventListener('change', () => art.save());
@@ -377,7 +502,7 @@ async function start() {
     art.update(p, (q) => {
       const toSticker = styleSel.value === 'sticker' && !isSticker(q);
       q.style = styleSel.value; q.opacity = ART_STYLES[q.style].opacity;
-      if (toSticker) q.z = 0; // lands on the wall plane; drag it onto a prop when zoomed in
+      if (toSticker) { q.z = 0; q.wrap = null; } // lands on the wall plane; drag it onto a prop when zoomed in
     });
     art.save(); syncPanel();
   });
@@ -407,7 +532,7 @@ async function start() {
       styleSel.value = p.style;
     }
     $('artCount').textContent = art.pieces.filter((q) => isFinite(q.x) && q !== art.pending).length;
-    if (!art.pending && /^Click (a|any) /.test(statusEl.textContent)) setStatus('');
+    if (!art.pending && /^(Click|Tap) (a|any|on) /.test(statusEl.textContent)) setStatus('');
   }
   art.on(() => { syncPanel(); updateOutline(); });
 
@@ -539,7 +664,7 @@ async function start() {
   // handle for tests and the console
   window.__nyc = { THREE, renderer, scene, camera, controls, art, textureSet, built, RENDER, PS1, applyResolution, CAMERA_PRESETS,
     setPreset: (k) => { presetKey = k; camera.applyPreset(CAMERA_PRESETS[k]); hud(); },
-    zoomTo, zoomOut, zoom,
+    zoomTo, zoomOut, zoom, touchState: () => ({ lastTap, tapStart, pinch, touches: touches.size, drag: !!drag }),
     lighting, setNight: (n) => { lighting.set(n, true); nightBtn.textContent = n ? 'Day' : 'Night'; hud(); }, openPanel, closePanel,
     info: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, atlases: textureSet.atlases.length }) };
 }

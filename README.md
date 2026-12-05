@@ -75,7 +75,7 @@ final = mix(surface, paint, art.alpha)
 
 The façade layer is every face that looks at the street and sits within about 35 cm behind or 42 cm in front of the wall (`FACADE_ART.zMin` / `zMax`). That covers the **brick and stone**, window **sills and lintels**, the **shop sign bands**, **shop frames and pilasters**, the **solid panels under the shop windows** (set per shop with `kickTop` in the module file), and the **stoop door surrounds**. It leaves out the **shop glass**, apartment windows, doors, awnings, fences, fire escapes and props. A material opts in with `artReceiver: true`. Because the blend happens before lighting, sun, shadows, street lamps, fog and the dither all treat the art as part of the building.
 
-**Stickers** are too small for a 40 px/m layer (a 10 cm sticker would be 4 texels), so each one is its own lit card a few millimetres proud of the surface. It sticks to whatever street-facing surface you click: a wall, shop glass, the ice box, the mailbox, the gumball machine, a sign band. Cards take the same sun, shadows and lamp light, get a white die-cut border, and use a 128 px texture so they stay sharp when zoomed but still look PS1.
+**Stickers** are too small for a 40 px/m layer (a 10 cm sticker would be 4 texels), so each one is its own lit card a few millimetres proud of the surface. It sticks to whatever street-facing surface you click: a wall, shop glass, the ice box, the mailbox, the gumball machine, a sign band. On round surfaces (lamp posts, sign poles, litter baskets, the hydrant, tree trunks, drainpipes) a sticker bends around the surface, following its flat low-poly sides a few millimetres proud; one that would wrap more than about 90% of the way round is scaled down evenly. Round surfaces are registered with `cyl(...)` in `src/scene.js`, so any new round prop needs one line to take curved stickers. Cards take the same sun, shadows and lamp light, get a white die-cut border, and use a 128 px texture so they stay sharp when zoomed but still look PS1.
 
 Styles in `ART_STYLES`: **Graffiti / painted**, **Wheatpaste poster** (thin paper margin), **Sticker**, and **Ghost sign** (faded). Uploads can use any of them.
 
@@ -86,6 +86,15 @@ Placed art is saved in the visitor's browser (`localStorage`), so it stays on th
 Click **Zoom** and then a spot, or double-click the scene. The camera slides straight in toward that point, still facing the street square-on with no rotation, and stops about 3 m away. Scroll to move closer (to 0.8 m) or further, drag to pan sideways and up or down, and press `Esc` or **Zoom out** to go back. Zoomed in, the camera can reach a little past the normal scroll stops, so the mailbox and the corner signs can be centred. Zoom is the way to place stickers on props and shop windows; at street distance a real-size sticker is about 5 pixels wide.
 
 Prop textures that are likely zoom targets (ice box, mailbox, gumball machine, news rack) are cut at higher resolution than the rest of the scene.
+
+## Phones, tablets and tall windows
+
+On touch devices, and in any window taller than it is wide (narrower than 7:5), the street fills the whole screen instead of sitting in a 16:9 letterbox: the render keeps its pixel height and its width follows the screen's shape. The scroll stops adapt so the two ends of the block frame the same way on any screen shape. Phones and tablets start at the lighter 360-pixel-high setting.
+
+- **Touch:** drag to walk the block · double-tap to zoom in on a spot (double-tap again to come back) · pinch to zoom in, closer or out · tap a piece to select it, drag to move it, pinch it to resize · tap to place a piece.
+- **Panel:** a bottom sheet on phones in portrait, a slim side panel on phones held sideways. While you place or select a piece it slides down to a strip with its title; tap the strip to open it again.
+- **Toolbar:** Night, Zoom and Add art. The Textures and resolution buttons are build-time tools and are hidden on touch devices.
+- **Desktop trackpad:** a pinch (which browsers send as ctrl+scroll) zooms instead of walking the block.
 
 ## Night mode
 

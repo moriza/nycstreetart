@@ -117,6 +117,7 @@ export class ArtManager {
       img, src: opts.libKey ? null : img._src,   // library pieces are saved by reference, not by pixels
       libKey: opts.libKey || null,
       x: opts.x ?? NaN, y: opts.y ?? NaN, z: opts.z ?? 0,
+      wrap: opts.wrap || null,   // sticker on a round surface: { cx, cz, y0, y1, r0, r1, segs, theta }
       w: opts.w ?? 3.2,
       style,
       opacity: opts.opacity ?? (ART_STYLES[style] || ART_STYLES.mural).opacity,
@@ -213,9 +214,20 @@ export class ArtManager {
       const visible = isFinite(p.x);
       m.visible = visible;
       if (!visible) continue;
-      const pad = DIE_PAD * p.w;
-      m.position.set(p.x, p.y, p.z + 0.006);
-      m.scale.set(p.w + pad * 2, p.w * p.aspect + pad * 2, 1);
+      if (p.wrap) {
+        // wrapped round a pole or can: rebuild the bent card when anything about it changes
+        const key = `w${p.wrap.cx.toFixed(3)},${p.wrap.cz.toFixed(3)},${p.wrap.theta.toFixed(3)},${p.y.toFixed(3)},${p.w.toFixed(3)}`;
+        if (m.userData.key !== key) {
+          m.geometry.dispose(); m.geometry = wrapGeometry(p);
+          m.position.set(p.wrap.cx, 0, p.wrap.cz); m.scale.set(1, 1, 1);
+          m.userData.key = key;
+        }
+      } else {
+        if (m.userData.key !== 'flat') { m.geometry.dispose(); m.geometry = new THREE.PlaneGeometry(1, 1); m.userData.key = 'flat'; }
+        const pad = DIE_PAD * p.w;
+        m.position.set(p.x, p.y, p.z + 0.006);
+        m.scale.set(p.w + pad * 2, p.w * p.aspect + pad * 2, 1);
+      }
       const op = p.opacity * (p === this.pending ? 0.75 : 1);
       m.material.transparent = op < 0.999; m.material.opacity = op;
     }
@@ -230,7 +242,7 @@ export class ArtManager {
   save() {
     try {
       const data = this.pieces.filter((p) => isFinite(p.x) && p !== this.pending)
-        .map(({ id, src, libKey, x, y, z, w, style, opacity, title, artist }) => ({ id, src, libKey, x, y, z, w, style, opacity, title, artist }));
+        .map(({ id, src, libKey, x, y, z, wrap, w, style, opacity, title, artist }) => ({ id, src, libKey, x, y, z, wrap, w, style, opacity, title, artist }));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch (e) { /* storage full or blocked — art still works for this session */ }
   }
@@ -267,6 +279,47 @@ function tinted(img, col) {
   g.fillStyle = col; g.fillRect(0, 0, c.width, c.height);
   img._tints[col] = c;
   return c;
+}
+
+// A sticker bent round a low-poly prism (lamp post, litter basket, hydrant…). The card follows the
+// prism's flat sides exactly, a few millimetres proud, so it neither floats off a face nor pokes past
+// an edge. Width runs along the surface (arc length); stickers wider than ~90% of the way round are
+// scaled down evenly, since the street camera only ever sees the front.
+function wrapGeometry(p) {
+  const c = p.wrap, N = c.segs, step = (Math.PI * 2) / N;
+  const rAt = (y) => c.r0 + (c.r1 - c.r0) * Math.min(1, Math.max(0, (y - c.y0) / (c.y1 - c.y0)));
+  // polygon radius at angle t, for a prism of circumradius r with a corner at angle 0
+  const poly = (r, t) => { const a = ((t % step) + step) % step - step / 2; return r * Math.cos(step / 2) / Math.cos(a); };
+  const pad = DIE_PAD * p.w;
+  let w = p.w + pad * 2, h = p.w * p.aspect + pad * 2;
+  const rMid = rAt(p.y) * Math.cos(step / 2);           // mean distance to the flat faces
+  const maxArc = Math.PI * 2 * rMid * 0.9;
+  if (w > maxArc) { const k = maxArc / w; w *= k; h *= k; }
+  let yc = p.y;
+  if (h < c.y1 - c.y0) yc = Math.min(c.y1 - h / 2, Math.max(c.y0 + h / 2, yc)); // keep it on the surface
+  const y0 = yc - h / 2, y1 = yc + h / 2;
+  const span = w / rMid, t0 = c.theta - span / 2, t1 = c.theta + span / 2;
+  // sample at both ends and at every prism corner in between, so each face stays flat
+  const ts = [t0];
+  for (let k = Math.ceil(t0 / step); k * step < t1; k++) if (k * step > t0) ts.push(k * step);
+  ts.push(t1);
+  const pos = [], nrm = [], uv = [], idx = [];
+  ts.forEach((t, i) => {
+    const u = (t - t0) / (t1 - t0);
+    for (const [y, v] of [[y0, 0], [y1, 1]]) {
+      const r = poly(rAt(y), t) + 0.005;
+      pos.push(r * Math.sin(t), y, r * Math.cos(t));
+      nrm.push(Math.sin(t), 0, Math.cos(t));
+      uv.push(u, v);
+    }
+    if (i > 0) { const a = (i - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
 }
 
 // white outline around the art's silhouette, like a die-cut vinyl sticker, scaled to DECAL_PX
