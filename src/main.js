@@ -110,7 +110,8 @@ async function start() {
       // same height in pixels, width follows the window's shape
       const aspect = Math.min(2.4, Math.max(0.4, window.innerWidth / window.innerHeight));
       const w = Math.round(base.h * aspect / 2) * 2;
-      res = { w, h: base.h, label: `${w}×${base.h}` };
+      // labelled by height: the width just follows the window, so "1280×720" would read as e.g. "422×720"
+      res = { w, h: base.h, label: `${base.h}p` + (base.h === 240 ? ' (PS1)' : '') };
     } else res = base;
     renderer.setSize(res.w, res.h, false);
     rt.setSize(res.w, res.h);
@@ -600,7 +601,10 @@ async function start() {
   // ---- resolution button ----
   const resBtn = $('resToggle');
   function cycleResolution() {
-    RENDER.resIndex = (RENDER.resIndex + 1) % RENDER.resolutions.length;
+    const n = RENDER.resolutions.length;
+    RENDER.resIndex = (RENDER.resIndex + 1) % n;
+    // in fill mode the two 240-high settings are the same picture: skip the second
+    if (fillMode()) { const h = RENDER.resolutions[RENDER.resIndex].h; if (RENDER.resolutions.findIndex((r) => r.h === h) !== RENDER.resIndex) RENDER.resIndex = (RENDER.resIndex + 1) % n; }
     applyResolution();
   }
   resBtn.addEventListener('click', cycleResolution);

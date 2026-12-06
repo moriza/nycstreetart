@@ -195,11 +195,12 @@ body.touch #view { cursor: default; }
   #hud { display: none; }
 }
 @media (max-width: 600px) {
-  #toolbar { left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); top: calc(8px + env(safe-area-inset-top, 0px)); gap: 6px; flex-wrap: nowrap; justify-content: flex-end; }
-  #toolbar #texToggle, #toolbar #resToggle { display: none; } /* build-time tools; still on the X and P keys */
+  /* narrow windows: the toolbar wraps onto a second row instead of hiding buttons (touch devices hide the build tools separately) */
+  #toolbar { left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); top: calc(8px + env(safe-area-inset-top, 0px)); gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   #toolbar .btn { padding: 8px 12px; }
   #toolbar .btn.primary { padding: 8px 14px; }
   #status { top: calc(62px + env(safe-area-inset-top, 0px)); }
+  body:not(.touch) #status { top: calc(106px + env(safe-area-inset-top, 0px)); } /* below a two-row toolbar */
 }
 @media (prefers-reduced-motion: reduce) { #panel { transition: none; } }
 
